@@ -23,6 +23,9 @@ local defaults = {
   cwd = nil, -- static cwd override
   git_repo_cwd = false, -- resolve to git root when spawning
   cwd_provider = nil, -- function(ctx) -> cwd string
+  -- Environment variable control for Claude CLI discovery
+  -- if false, no env vars are set; Claude discovers via lock file only
+  set_env_vars = true,
 }
 
 M.defaults = defaults
@@ -307,18 +310,31 @@ local function get_claude_command_and_env(cmd_args)
   end
 
   local sse_port_value = claudecode_server_module.state.port
-  local env_table = {
-    ENABLE_IDE_INTEGRATION = "true",
-    FORCE_CODE_TERMINAL = "true",
-  }
 
-  if sse_port_value then
-    env_table["CLAUDE_CODE_SSE_PORT"] = tostring(sse_port_value)
+  -- Check config to determine if env vars should be set
+  local should_set_env_vars = defaults.set_env_vars
+  if should_set_env_vars == nil then
+    should_set_env_vars = true -- backward compatibility default
+  end
+
+  local env_table = {}
+
+  if should_set_env_vars then
+    env_table["ENABLE_IDE_INTEGRATION"] = "true"
+    env_table["FORCE_CODE_TERMINAL"] = "true"
+    if sse_port_value then
+      env_table["CLAUDE_CODE_SSE_PORT"] = tostring(sse_port_value)
+    end
   end
 
   -- Merge custom environment variables from config
   for key, value in pairs(defaults.env) do
     env_table[key] = value
+  end
+
+  -- Return nil instead of empty table (jobstart doesn't accept empty env table)
+  if next(env_table) == nil then
+    env_table = nil
   end
 
   return cmd_string, env_table
@@ -481,6 +497,15 @@ function M.setup(user_term_config, p_terminal_cmd, p_env)
         end
       else
         vim.notify("claudecode.terminal.setup: Invalid cwd_provider type: " .. tostring(t), vim.log.levels.WARN)
+      end
+    elseif k == "set_env_vars" then
+      if type(v) == "boolean" then
+        defaults.set_env_vars = v
+      else
+        vim.notify(
+          "claudecode.terminal.setup: Invalid value for set_env_vars: " .. tostring(v),
+          vim.log.levels.WARN
+        )
       end
     else
       if k ~= "terminal_cmd" then
